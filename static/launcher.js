@@ -1,7 +1,7 @@
 'use strict';
 
 // These are relative paths
-const RELEASE_DIR = '%__RELEASE_UUID__%'; // set by build_www.sh
+const RELEASE_DIR = new URL('.', document.currentScript.src).href.replace(/\/$/, '');
 const PACKS_DIR = RELEASE_DIR + '/packs';
 
 // Wrap the constructor of Worker so that every worker thread
@@ -17,13 +17,17 @@ globalThis.Worker = class extends NativeWorker {
         this.addEventListener('message', (event) => {
             const msg = event.data;
             if (msg && msg.luantiLog !== undefined) {
+                mtLauncher?.onterminaldata?.(msg.luantiLog + "\n");
                 consolePrint(msg.luantiLog, false);
             }
         });
     }
 };
 
+const nativeText = new TextDecoder();
 const rtCSS = `
+body.luanti-embedded :is(#header, #settings_panel, #console_dock, #terminal_container,
+                         #luanti_start_panel, #luanti_restart_panel) { display:none !important; }
 body {
   font-family: arial;
   margin: 0;
@@ -1143,7 +1147,7 @@ var emsocket_get_joincode;
 // Called when the wasm module is ready
 function emloop_ready() {
     emloop_init_fs = Module.cwrap("emloop_init_fs", null, ["number"]);
-    emloop_install_pack = Module.cwrap("emloop_install_pack", null, ["number", "number", "number"]);
+    emloop_install_pack = Module.cwrap("emloop_install_pack", null, ["number", "number", "number", "number"]);
     emloop_set_conf = Module.cwrap("emloop_set_conf", null, ["number", "number"]);
     emloop_invoke_main = Module.cwrap("emloop_invoke_main", null, ["number", "number"]);
     emloop_request_exit = Module.cwrap("emloop_request_exit", null, []);
@@ -1279,7 +1283,13 @@ function emloop_pack_progress(name, fraction) {
 }
 
 // Called by the wasm module once a pack has finished unpacking.
-function emloop_pack_installed(name) {
+function emloop_pack_installed(name, ok) {
+    if (!ok) {
+        mtLauncher?.onerror?.(`Could not install ${name}`);
+        startFailed(false);
+        return;
+    }
+    mtScheduler.setCondition("installed:" + name);
     if (mtLauncher && mtLauncher.onprogress) {
         mtLauncher.onprogress(`install:${name}`, 1.0);
     }
@@ -1345,7 +1355,7 @@ const CONSOLE_MIN_CANVAS = 200;  // Never let the console swallow the whole canv
 var consoleWidth = 0;
 
 function consoleShown() {
-    return consoleDock && consoleDock.style.display != 'none';
+    return !mtLauncher?.embedded && consoleDock && consoleDock.style.display != 'none';
 }
 
 // Sets the console width (in px), clamped to what the screen can give it.
@@ -1478,7 +1488,7 @@ function terminalWrite(data) {
     }
     if (xTerminal) {
         xTerminal.write(data);
-    } else {
+    } else if (!mtLauncher?.embedded) {
         terminalBacklog.push(data);
     }
     const last = (typeof data === 'string')
@@ -1494,7 +1504,11 @@ function terminalWrite(data) {
 // the module's memory is shared, and xterm.js holds what it is given until it
 // has drawn it.
 function emloop_terminal_output(ptr, len) {
-    terminalWrite(HEAPU8.slice(ptr, ptr + len));
+    const bytes = HEAPU8.slice(ptr, ptr + len);
+    if (mtLauncher?.onterminaldata) {
+        mtLauncher.onterminaldata(nativeText.decode(bytes, {stream:true}));
+    }
+    terminalWrite(bytes);
 }
 
 // One line the page printed itself, rather than the module. It shares the
@@ -1520,7 +1534,8 @@ function irrlicht_first_frame() {
     consoleButton.style.display = '';
     syncConsoleState();
     fixGeometry(true);
-    coachMarkShow();
+    if (!mtLauncher?.embedded) coachMarkShow();
+    mtLauncher?.onfirstframe?.();
 }
 
 // A note under the gear, for a player who has never been told it is there.
@@ -3477,7 +3492,10 @@ function consolePrint(text, echo = true) {
 var Module = {
     preRun: [],
     postRun: [],
-    print: consolePrint,
+    print(text) {
+        mtLauncher?.onterminaldata?.(text + '\n');
+        consolePrint(text);
+    },
     canvas: mtCanvas,
     setStatus: function(text) {
         if (text) Module.print('[wasm module status] ' + text);
@@ -3854,6 +3872,7 @@ function startFailed(busy) {
         return;
     }
     startState = 'failed';
+    if (mtLauncher?.embedded) return;
     showStartPanel();
     const panel = document.getElementById('luanti_start_panel');
     panel.classList.add('luanti_failed');
@@ -4004,6 +4023,7 @@ const restartHTML = `
 // Puts up the restart panel. Restarting reloads the page; the close button
 // just takes the panel away, leaving the terminal as it was.
 function showRestartPanel() {
+    if (mtLauncher?.embedded) return;
     showExitPanel('Luanti has exited', '', true);
 }
 
@@ -4248,18 +4268,21 @@ class LuantiLauncher {
 
     // Takes over the page: the body is replaced with the full-window terminal,
     // with the canvas under it, and the wasm module starts loading.
-    constructor() {
+    constructor({embedded = false} = {}) {
         if (mtLauncher !== null) {
             throw new Error("There can be only one launcher");
         }
         mtLauncher = this;
+        this.embedded = embedded;
+        this.onfirstframe = null;
+        this.onterminaldata = null;
         this.args = null;
         this.onprogress = null; // function(name, percent done)
         this.onerror = null; // function(message)
         this.onexit = null; // function(status) when main() returns
         this.addedPacks = new Set();
-        this.proxyUrl = "wss://luanti.dustlabs.io:7777/";
-        this.proxyWtUrl = "https://luanti.dustlabs.io:7770/";
+        this.proxyUrl = embedded ? "" : "wss://luanti.dustlabs.io:7777/";
+        this.proxyWtUrl = embedded ? "" : "https://luanti.dustlabs.io:7770/";
         // See setPeers().
         this.proxyPeers = [];
         this.conf = new Map();
@@ -4297,10 +4320,12 @@ class LuantiLauncher {
         });
 
         activateBody();
-        showStartPanel();
-        startTerminal().catch((err) => {
-            consolePrint(`Could not start the terminal: ${err.message}`);
-        });
+        if (embedded) {
+            document.body.classList.add('luanti-embedded');
+        } else {
+            showStartPanel();
+            startTerminal().catch((err) => consolePrint(`Could not start the terminal: ${err.message}`));
+        }
 
         // The probe runs from the scheduler, on the next animation frame, so
         // that setStorage() can still be called right after the constructor.
@@ -4484,7 +4509,7 @@ class LuantiLauncher {
 
     // Download `name` and unpack it into /luanti, over whatever is there.
     // main() is not called until every added pack has been unpacked.
-    async addPack(name) {
+    async addPack(name, url = undefined) {
         if (mtScheduler.isSet("launch_called")) {
             throw new Error("Cannot add packs after launch");
         }
@@ -4493,11 +4518,13 @@ class LuantiLauncher {
         if (!validPackName(name)) {
             throw new Error(`Invalid pack name: ${name}`);
         }
+        const packUrl = new URL(url ?? (PACKS_DIR + '/' + name + '.pack'), document.baseURI);
+        if (packUrl.origin !== location.origin || packUrl.username || packUrl.password)
+            throw new Error('Packs must be same-origin');
         this.addedPacks.add(name);
 
         const fetchedCond = "fetched:" + name;
         const installedCond = "installed:" + name;
-        const packUrl = PACKS_DIR + '/' + name + '.pack';
 
         let chunks = [];
         let received = 0;
@@ -4519,9 +4546,11 @@ class LuantiLauncher {
             const namePtr = stringToNewUTF8(name);
             // Takes ownership of `data`. Unpacking happens on the worker that
             // runs main(), and reports back through emloop_pack_installed().
-            emloop_install_pack(namePtr, data, received);
+            // The URL is the immutable publisher revision, not the player's save key.
+            const revPtr = stringToNewUTF8(packUrl.href);
+            emloop_install_pack(namePtr, revPtr, data, received);
+            _free(revPtr);
             _free(namePtr);
-            mtScheduler.setCondition(installedCond);
         };
         mtScheduler.addCondition(fetchedCond, null);
         mtScheduler.addCondition(installedCond, installPack, ["fsReady", fetchedCond]);
@@ -4529,7 +4558,7 @@ class LuantiLauncher {
 
         let resp;
         try {
-            resp = await fetch(packUrl);
+            resp = await fetch(packUrl, {redirect:'error'});
             if (!resp.ok) {
                 // Whatever the server sent instead is not a pack.
                 throw new Error(`${packUrl}: HTTP ${resp.status}`);
@@ -4539,7 +4568,7 @@ class LuantiLauncher {
             // rest of the page keeps working and adding it again retries.
             this.addedPacks.delete(name);
             mtScheduler.removeCondition(fetchedCond);
-            mtScheduler.removeCondition(installedCond);
+            // Keep main waiting: do not start with a missing required pack.
             if (this.onerror) {
                 this.onerror(`${err}`);
             } else {
@@ -4645,8 +4674,6 @@ class LuantiLauncher {
         if (this.conf.size > 0 || this.confOverrides.size > 0) {
             const defaults = this.#renderConf(this.conf);
             const overrides = this.#renderConf(this.confOverrides);
-            console.log("minetest.conf defaults: ", defaults);
-            console.log("minetest.conf overrides: ", overrides);
             const defaultsBuf = stringToNewUTF8(defaults);
             const overridesBuf = stringToNewUTF8(overrides);
             emloop_set_conf(defaultsBuf, overridesBuf);

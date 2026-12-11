@@ -2,6 +2,8 @@
 
 source common.sh
 
+./apply_world_patch.sh
+
 INCREMENTAL=${INCREMENTAL:-false}
 
 pushd "$BUILD_DIR"

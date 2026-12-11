@@ -1,0 +1,49 @@
+diff --git a/src/mainloop.cpp b/src/mainloop.cpp
+index 7e6d59c7f..df3a15206 100644
+--- a/src/mainloop.cpp
++++ b/src/mainloop.cpp
+@@ -69,7 +69,7 @@ extern "C" {
+     // Takes ownership of `data`, which must come from malloc().
+     // Answers asynchronously with emloop_pack_installed().
+     EMSCRIPTEN_KEEPALIVE
+-    void emloop_install_pack(const char *name, void *data, size_t size);
++    void emloop_install_pack(const char *name, const char *revision, void *data, size_t size);
+ 
+     EMSCRIPTEN_KEEPALIVE
+     void emloop_invoke_main(int argc, char* argv[]);
+@@ -435,18 +435,28 @@ static bool unpack(const std::string &name, void *data, size_t size) {
+     return ok;
+ }
+ 
+-static void notifyPackInstalled(const std::string &name) {
++static void notifyPackInstalled(const std::string &name, bool ok) {
+     MAIN_THREAD_EM_ASM({
+-        emloop_pack_installed(UTF8ToString($0));
+-    }, name.c_str());
++        emloop_pack_installed(UTF8ToString($0), $1);
++    }, name.c_str(), int(ok));
+ }
+ 
+-void emloop_install_pack(const char *name, void *data, size_t size) {
++void emloop_install_pack(const char *name, const char *revision, void *data, size_t size) {
+     std::string packName(name ? name : "");
+-    post([packName, data, size]() {
+-        unpack(packName, data, size);
++    std::string version(revision ? revision : "");
++    post([packName, version, data, size]() {
++        // certs live outside the mounted /luanti volume and always need installation.
++        std::string marker = "/luanti/.pack-" + packName;
++        std::string previous;
++        std::ifstream existing(marker);
++        std::getline(existing, previous);
++        existing.close();
++        const bool cached = packName != "certs" && !version.empty() && previous == version;
++        const bool ok = cached || unpack(packName, data, size);
++        if (ok && !cached && packName != "certs")
++            std::ofstream(marker, std::ios::trunc) << version << "\n";
+         free(data);
+-        notifyPackInstalled(packName);
++        notifyPackInstalled(packName, ok);
+     });
+ }
+ 
