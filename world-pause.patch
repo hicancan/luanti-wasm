@@ -70,7 +70,7 @@
 +        RenderingEngine *engine, CampusPausePage page)
 +{
 +    std::string form = "formspec_version[4]size[6.2,7.0]"
-+        "bgcolor[#151b20df;neither]style_type[button;border=true]";
++        "bgcolor[#20262bff;both;#10182066]style_type[button;border=true]";
 +    if (page == CampusPausePage::Main) {
 +        form += "label[0.55,0.65;已暂停]"
 +                "button_exit[0.55,1.15;5.1,0.90;btn_continue;继续]"
