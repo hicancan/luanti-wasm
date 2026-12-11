@@ -28,7 +28,7 @@ const nativeText = new TextDecoder();
 const rtCSS = `
 #campus_pause_touch {
   display:none; position:fixed; z-index:10;
-  top:max(6px, env(safe-area-inset-top)); right:max(6px, env(safe-area-inset-right));
+  top:calc(56px + env(safe-area-inset-top, 0px)); right:calc(68px + env(safe-area-inset-right, 0px));
   width:44px; height:44px; padding:0; border:1px solid #ffffff80; border-radius:50%;
   color:white; background:#1c252cbd; touch-action:manipulation; cursor:pointer;
 }
