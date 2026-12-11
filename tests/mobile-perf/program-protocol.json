@@ -1,0 +1,8 @@
+{
+  "type": "separate diagnostic; not part of the frozen replay gate",
+  "host": "same official release",
+  "inputs": "same fixed-time/fresh-save stationary pose and trusted native touch as the matched-protocol; render settings untouched",
+  "probe": "Before a second, identical copy of the baseline GL prelude, observe linked shader source pairs and track per-program calls and vertex/index counts. Identify cloud work only when its two shader bodies match the unique vertex and fragment signatures. Compare identities and counts only, never use these instrumentation timings to qualify FPS.",
+  "sequence": ["P-stock-1","P-stock-2"],
+  "aggregation": "For each independent stock run, select the most frequent exact full per-program workload in its stationary window, ties resolved at earliest observed submission. Compare all program rows; if only the cloud row differs, report that observation for these captures only, not as proof for the earlier frozen runs or their timings. If multiple or missing categories differ, report them. No outcome alters the prior gate."
+}
