@@ -1,0 +1,35 @@
+diff --git a/src/emsocket/proxy.js b/src/emsocket/proxy.js
+index 086a398..b99a2f2 100644
+--- a/src/emsocket/proxy.js
++++ b/src/emsocket/proxy.js
+@@ -9,7 +9,8 @@ function setProxy(url, wtUrl) {
+     self.proxyWtUrl = wtUrl || "";
+     wtState = (self.proxyWtUrl && typeof WebTransport !== 'undefined') ? 'unknown' : 'ws';
+     // An address is wanted as soon as there is a proxy to ask for one.
+-    requestAssignment().catch(() => { /* reported by whoever needs it */ });
++    if (self.proxyUrl || self.proxyWtUrl)
++        requestAssignment().catch(() => { /* reported by whoever needs it */ });
+ }
+ self.setProxy = setProxy;
+ 
+@@ -88,6 +89,9 @@ function toArrayBuffer(u8) {
+ class WsTransport {
+     constructor(url) {
+         this.onopen = this.onmessage = this.onclose = null;
++        // An empty string resolves to the worker script URL in a browser.
++        // Never turn a missing endpoint into an unintended network request.
++        if (!url) throw new Error("No WebSocket proxy configured");
+         const ws = new WebSocket(url);
+         this.ws = ws;
+         ws.binaryType = "arraybuffer";
+@@ -709,7 +713,9 @@ class ProxyLink {
+         // DirectRoutes to peer proxies, by "ip|port", made as they are first
+         // sent to.
+         this.direct = new Map();
+-        if (this.encapsulated) {
++        // Loopback datagrams are delivered by VirtualSocket without a proxy.
++        // A peer-only socket can still establish its explicit DirectRoute.
++        if (this.encapsulated && (self.proxyUrl || self.proxyWtUrl)) {
+             this._activate();
+         }
+     }
