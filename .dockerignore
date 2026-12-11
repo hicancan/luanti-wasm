@@ -6,3 +6,10 @@ www
 .git
 .github
 deploy.sh
+emsdk
+sources/luanti
+sources/zstd
+sources/webshims
+sources/xterm
+dist
+__pycache__

@@ -5,7 +5,10 @@ BASE_DIR="$(dirname -- "$(readlink -f -- "$0")")"
 cd "$BASE_DIR"
 
 rm -rf emsdk
-git clone https://github.com/emscripten-core/emsdk.git
+git init emsdk
+git -C emsdk fetch --depth 1 https://github.com/emscripten-core/emsdk.git a7c808831a666cc903fedb906c171a718cd97341
+git -C emsdk checkout --detach FETCH_HEAD
+test "$(git -C emsdk rev-parse HEAD)" = a7c808831a666cc903fedb906c171a718cd97341
 
 pushd emsdk
 ./emsdk install 7.0.1

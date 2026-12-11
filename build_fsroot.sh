@@ -31,7 +31,8 @@ no_mtg_notification = true
 no_keycode_migration_warning = true
 EOF
 
-mkdir -p games
+rm -rf games
+mkdir games  # Game content belongs to the independently versioned world pack.
 
 popd
 
@@ -46,13 +47,13 @@ cat /etc/ssl/certs/ca-certificates.crt > certsroot/etc/ssl/certs/ca-certificates
 # Make fsroot.tar
 rm -f fsroot.tar
 pushd fsroot
-tar cf ../fsroot.tar .
+tar --sort=name --format=gnu --mtime="@$SOURCE_DATE_EPOCH" --numeric-owner --owner=0 --group=0 --mode=u+rwX,go+rX,go-w -cf ../fsroot.tar .
 popd
 
 # Make certs.tar
 rm -f certs.tar
 pushd certsroot
-tar cf ../certs.tar .
+tar --sort=name --format=gnu --mtime="@$SOURCE_DATE_EPOCH" --numeric-owner --owner=0 --group=0 --mode=u+rwX,go+rX,go-w -cf ../certs.tar .
 popd
 
 # Compress with ZSTD

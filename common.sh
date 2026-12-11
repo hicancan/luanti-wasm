@@ -43,7 +43,9 @@ INSTALL_DIR="$BUILD_DIR/install"
 WWW_DIR="$BASE_DIR/www"
 mkdir -p "$SOURCES_DIR" "$BUILD_DIR" "$INSTALL_DIR"
 
-export MAKEFLAGS="-j$(nproc)"
+export MAKEFLAGS="-j${BUILD_JOBS:-$(nproc)}"
+export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
+export TZ=UTC LC_ALL=C
 
 export CFLAGS="$COMMON_CFLAGS -pthread -fwasm-exceptions -sJSPI"
 export CXXFLAGS="$COMMON_CFLAGS -pthread -fwasm-exceptions -sJSPI"
@@ -143,9 +145,10 @@ function getrepo() {
 
   pushd "$SOURCES_DIR"
   if [ ! -d "$dirname" ]; then
-    git clone "$url" "$dirname"
+    git init "$dirname"
     pushd "$dirname"
-    git checkout "$rev"
+    git fetch --depth 1 "$url" "$rev"
+    git checkout --detach FETCH_HEAD
     popd
   fi
   popd

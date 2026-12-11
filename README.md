@@ -6,7 +6,7 @@ This is an experimental port of Luanti to the web using emscripten/WebAssembly.
 
 System Requirements
 -------------------
-This has only been tested on Ubuntu 20.04.
+Release builds target a pinned amd64 Ubuntu 24.04 image. See [web release and embedding](WEB-RELEASE.md).
 
 * Ubuntu: apt-get install -y build-essential cmake tclsh
 

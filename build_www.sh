@@ -2,15 +2,9 @@
 
 source common.sh
 
-# Generate a random hash for this release
-# This is used as a prefix for cache invalidation
-SEEDFILE="/tmp/luanti_build_uuid_seed"
-dd status=none if=/dev/urandom bs=64 count=1 > "$SEEDFILE"
-md5sum -b "$SEEDFILE" > "$SEEDFILE".hash
-RELEASE_UUID=`cut -b -12 "$SEEDFILE".hash`
-# Clean up temp files
-rm "$SEEDFILE" "$SEEDFILE".hash
-
+# The release directory identifies the exact engine source.
+RELEASE_UUID="${WORLD_ENGINE_SOURCE:-$(git rev-parse HEAD)}"
+[[ "$RELEASE_UUID" =~ ^[0-9a-f]{40}$ ]] || { echo 'Expected full source SHA' >&2; exit 1; }
 
 RELEASE_DIR="$WWW_DIR/$RELEASE_UUID"
 PACKS_DIR="$RELEASE_DIR/packs"

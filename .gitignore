@@ -14,3 +14,5 @@ sources/minetest_game
 # Unpacked from the npm tarballs by fetch_xterm.sh
 sources/xterm
 emsdk/
+dist/
+__pycache__/
