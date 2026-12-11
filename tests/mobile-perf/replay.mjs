@@ -6,15 +6,17 @@ import { mkdtemp, rm, cp, readFile, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os'; import { resolve,join } from 'node:path';
 import { createHash } from 'node:crypto';
 const [label,launcher]=process.argv.slice(2), {STUDEV,DIST,CHROME,OUT}=process.env;
+const matched=process.env.MATCHED==='1';
 assert(label && STUDEV && DIST && CHROME && OUT);
 const path=n=>new URL(n,import.meta.url);
 const cfg=JSON.parse(await readFile(path('protocol.json')));
+const supplement=matched?JSON.parse(await readFile(path('matched-protocol.json'))):null;
 const {chromium,devices}=await import(join(STUDEV,'node_modules/playwright-core/index.mjs'));
 const {serveWorld}=await import(join(STUDEV,'scripts/smoke/world-origin.mjs'));
 const hash=b=>createHash('sha256').update(b).digest('hex');
 const probe=await readFile(path('gl-observer.js'),'utf8');
 const tmp=await mkdtemp(join(tmpdir(),'world-frame-probe-'));
-let server,browser;const r={label,device:cfg.device,probeSha:hash(probe),when:new Date().toISOString()};
+let server,browser;const r={label,matched,device:cfg.device,probeSha:hash(probe),when:new Date().toISOString()};
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 await mkdir(OUT,{recursive:true});
 try {
@@ -27,6 +29,11 @@ try {
   r.release=manifest; r.wasmSha=hash(await readFile(join(p,'luanti.wasm')));
   if(launcher) await cp(resolve(launcher),join(p,'launcher.js'));
   r.launcherSha=hash(await readFile(join(p,'launcher.js')));
+  if(matched){
+    // Diagnostic only, same in A and B. Never migrate or modify an existing world.
+    const script=await readFile(join(p,'launcher.js'),'utf8');
+    await writeFile(join(p,'launcher.js'),script+'\n;{const orig=LuantiLauncher.prototype.launch; LuantiLauncher.prototype.launch=function(...args){this.overrideConf("time_speed","0");return orig.apply(this,args)};}\n');
+  }
   const worker=await readFile(join(p,'worker.js'),'utf8');
   await writeFile(join(p,'worker.js'),probe+'\n'+worker);
   server=await serveWorld(tmp,join(STUDEV,'edgeone.json'));
@@ -69,11 +76,11 @@ try {
   const frame=page.frames().find(f=>new URL(f.url()).pathname==='/world/runtime/');assert(frame);
   const canvas=frame.locator('#canvas');const box=await canvas.boundingBox();assert(box);
   r.viewport=await page.evaluate(()=>[innerWidth,innerHeight,devicePixelRatio]);
-  await sleep(cfg.warmupMs);
+  await sleep(supplement?.warmupMs??cfg.warmupMs);
   async function stamp(){return frame.evaluate(()=>({epoch:performance.timeOrigin+performance.now(),consoleRaf:__worldPerfRaf,
     wasmMemory:typeof HEAPU8!=='undefined'?HEAPU8.buffer.byteLength:null}));}
   r.before=await memory(); r.idleStart=await stamp();
-  await sleep(cfg.idleMs);r.idleEnd=await stamp();
+  await sleep(supplement?.idleMs??cfg.idleMs);r.idleEnd=await stamp();
   const latest=()=>page.evaluate(()=>__worldPerfEvents.filter(e=>e.type==='position').at(-1));
   r.spawn=(await latest()).position;assert.deepEqual(r.spawn,cfg.expectedSpawn);
   const f=cfg.finger, x=box.x+box.width*f.x, y=box.y+box.height*f.y, dy=Math.min(f.dyMax,box.height*f.dyFraction);
@@ -92,7 +99,7 @@ try {
     const dt=rows.slice(1).map((v,i)=>v[0]-rows[i][0]).sort((a,b)=>a-b);
     assert(dt.length>=4,'insufficient native flushes: '+dt.length);
     assert(rows.every(v=>v[1]>0),'unexpected zero draw submission');
-    const dims=[...new Set(rows.map(v=>v.slice(2).join('x')))];assert.equal(dims.length,1);
+    const dims=[...new Set(rows.map(v=>v.slice(2,4).join('x')))];assert.equal(dims.length,1);
     const q=frac=>dt[Math.ceil(dt.length*frac)-1];
     r[k]={intervals:dt.length,p50:q(.5),p95:q(.95),min:dt[0],max:dt.at(-1),drawsMean:rows.reduce((s,v)=>s+v[1],0)/rows.length,consoleRaf:b.consoleRaf-a.consoleRaf,dims:dims[0],ms:b.epoch-a.epoch};
   }

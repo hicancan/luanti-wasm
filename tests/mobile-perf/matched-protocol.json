@@ -1,0 +1,11 @@
+{
+  "extends": "protocol.json",
+  "purpose": "Additional fixed-time/workload test; never discard or replace the original production-time diagnostic. Both arms use the same probe and throwaway time-pinned fixture. No public game settings or data are changed.",
+  "fixedTimeSpeed": "0",
+  "warmupMs": 15000,
+  "idleMs": 12000,
+  "drawMatch": "For every interval, key the later submission by exact draw calls, submitted vertices/indices and observed shader dayLight. Compare stationary at the same native spawn with no yaw input. Match every shared key in each A/B pair with equal weight between arms (minimum count), no trimming; record cohort coverage. If fewer than 20 matched intervals/pair or fewer than half either arm matched, mark inconclusive. Same buffer raster and non-missing shader dayLight required.",
+  "order": ["A1","B1","B2","A2","B3","A3","A4","B4"],
+  "threshold": "All original guardrails remain. Native P50 and P95 comparison only if all four pairs qualify. Unknown or failed means no frame-time claim.",
+  "motion": "Original trusted-touch replay remains mandatory and reported raw. Its timing includes CDP backpressure. No timing acceptance on unpaired routes."
+}
