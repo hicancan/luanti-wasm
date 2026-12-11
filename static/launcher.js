@@ -26,6 +26,16 @@ globalThis.Worker = class extends NativeWorker {
 
 const nativeText = new TextDecoder();
 const rtCSS = `
+#campus_pause_touch {
+  display:none; position:fixed; z-index:10;
+  top:max(6px, env(safe-area-inset-top)); right:max(6px, env(safe-area-inset-right));
+  width:44px; height:44px; padding:0; border:1px solid #ffffff80; border-radius:50%;
+  color:white; background:#1c252cbd; touch-action:manipulation; cursor:pointer;
+}
+#campus_pause_touch:focus-visible { outline:2px solid white; outline-offset:1px; }
+@media (pointer:coarse) { #campus_pause_touch {display:grid; place-content:center;} }
+#campus_pause_touch::after { content:'';display:block;width:9px;height:16px;
+  border-inline:3px solid currentColor;box-sizing:content-box; }
 body.luanti-embedded :is(#header, #settings_panel, #console_dock, #terminal_container,
                          #luanti_start_panel, #luanti_restart_panel) { display:none !important; }
 body {
@@ -1541,6 +1551,14 @@ function irrlicht_first_frame() {
 // The first submitted gameplay frame with nonempty solid map geometry.
 // Unlike onfirstframe, this cannot be a loading screen.
 function luanti_world_frame() {
+    if (mtLauncher?.embedded && mtLauncher.args?.world === '/luanti/worlds/njupt' &&
+            !document.getElementById('campus_pause_touch')) {
+        const btn = document.createElement('button');
+        btn.type = 'button'; btn.id = 'campus_pause_touch';
+        btn.setAttribute('aria-label', '暂停菜单'); btn.title = '暂停菜单';
+        btn.addEventListener('click', () => { mtCanvas.focus({preventScroll:true}); sendEscapeKey(); });
+        document.body.appendChild(btn);
+    }
     mtLauncher?.onworldframe?.();
 }
 
