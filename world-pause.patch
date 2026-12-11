@@ -1,0 +1,129 @@
+--- a/src/client/game_formspec.cpp
++++ b/src/client/game_formspec.cpp
+@@ -20,6 +20,9 @@
+ #include "gui/guiOpenURL.h"
+ #include "gui/guiVolumeChange.h"
+ #include "localplayer.h"
++#ifdef __EMSCRIPTEN__
++#include <emscripten.h>
++#endif
+ 
+ /*
+ 	Text input system
+@@ -116,6 +119,88 @@
+ 	}
+ };
+ 
++#ifdef __EMSCRIPTEN__
++// Trusted local pause path only. Ordinary Luanti, including remote multiplayer, keeps
++// its original menu. No command name, target or coordinates come from the browser.
++enum class CampusPausePage { None, Main, Reset };
++static thread_local CampusPausePage next_campus_page = CampusPausePage::None;
++
++static bool campus_pause_enabled(Client *client)
++{
++    return client->m_simple_singleplayer_mode && MAIN_THREAD_EM_ASM_INT({
++        return typeof mtLauncher !== 'undefined' && mtLauncher &&
++            mtLauncher.embedded && mtLauncher.args &&
++            mtLauncher.args.world === '/luanti/worlds/njupt' ? 1 : 0;
++    });
++}
++
++static bool campus_reset_available()
++{
++    return MAIN_THREAD_EM_ASM_INT({
++        return typeof studevResetSupported === 'function' &&
++            typeof studevRequestConfirmedReset === 'function' && studevResetSupported() ? 1 : 0;
++    });
++}
++
++class CampusPauseHandler final : public TextDest
++{
++public:
++    CampusPauseHandler(Client *client, CampusPausePage page): client(client), page(page)
++    { m_formname = page == CampusPausePage::Reset ? "STUDEV_PAUSE_RESET" : "STUDEV_PAUSE"; }
++
++    void gotText(const StringMap &fields) override
++    {
++        auto has = [&](const char *key) {return fields.find(key) != fields.end();};
++        if (page == CampusPausePage::Reset) {
++            if (has("btn_cancel")) next_campus_page = CampusPausePage::Main;
++            else if (has("btn_confirm") && !submitted && campus_reset_available()) {
++                submitted = true;
++                // Only the save subsystem owns flush, migration, transaction and restart.
++                MAIN_THREAD_ASYNC_EM_ASM({ studevRequestConfirmedReset(); });
++            }
++            return;
++        }
++        if (has("btn_gate")) client->typeChatMessage(L"/studev_gate");
++        else if (has("btn_reset")) next_campus_page = CampusPausePage::Reset;
++        else if (has("btn_settings")) g_gamecallback->openSettings();
++        else if (has("btn_sound")) g_gamecallback->changeVolume();
++    }
++private:
++    Client *client;
++    CampusPausePage page;
++    bool submitted = false;
++};
++
++static void draw_campus_pause(GUIFormSpecMenu *&menu, Client *client,
++        RenderingEngine *engine, CampusPausePage page)
++{
++    std::string form = "formspec_version[4]size[6.2,7.0]"
++        "bgcolor[#151b20df;neither]style_type[button;border=true]";
++    if (page == CampusPausePage::Main) {
++        form += "label[0.55,0.65;已暂停]"
++                "button_exit[0.55,1.15;5.1,0.90;btn_continue;继续]"
++                "button_exit[0.55,2.26;5.1,0.90;btn_gate;返回南门]"
++                "button[0.55,3.37;5.1,0.90;btn_reset;重置世界]"
++                "button[0.55,4.48;5.1,0.90;btn_settings;设置]"
++                "button[0.55,5.59;5.1,0.90;btn_sound;音量]";
++    } else {
++        form += "label[0.55,0.65;重置世界？]";
++        if (campus_reset_available()) {
++            form += "textarea[0.55,1.45;5.12,2.95;;;重新生成校园地块。玩家放置或挖掘的方块也会重置；保留个人物品、位置和设置。]"
++                    "button[0.55,4.48;5.1,0.90;btn_cancel;取消]"
++                    "button_exit[0.55,5.59;5.1,0.90;btn_confirm;确认重置世界]";
++        } else {
++            form += "textarea[0.55,1.45;5.12,2.95;;;当前存档尚不支持安全重置。未作任何更改。]"
++                    "button[0.55,4.48;5.1,0.90;btn_cancel;返回]";
++        }
++    }
++    GUIFormSpecMenu::create(menu, client, engine->get_gui_env(), new FormspecFormSource(form),
++            new CampusPauseHandler(client, page), "", client->getSoundManager());
++    menu->setFocus(page == CampusPausePage::Main ? "btn_continue" : "btn_cancel");
++    menu->doPause = true;
++}
++#endif
++
+ struct LegacyDeathFormspecHandler : public TextDest
+ {
+ 	LegacyDeathFormspecHandler(Client *client)
+@@ -357,6 +442,13 @@
+ 
+ void GameFormSpec::showPauseMenu()
+ {
++#ifdef __EMSCRIPTEN__
++	if (campus_pause_enabled(m_client)) {
++		next_campus_page = CampusPausePage::None;
++		draw_campus_pause(m_formspec, m_client, m_rendering_engine, CampusPausePage::Main);
++		return;
++	}
++#endif
+ 	std::string control_text;
+ 
+ 	if (g_touchcontrols) {
+@@ -540,6 +632,13 @@
+  */
+ bool GameFormSpec::handleCallbacks()
+ {
++#ifdef __EMSCRIPTEN__
++	if (next_campus_page != CampusPausePage::None) {
++		auto page = next_campus_page;
++		next_campus_page = CampusPausePage::None;
++		draw_campus_pause(m_formspec,m_client,m_rendering_engine,page);
++	}
++#endif
+ 	auto texture_src = m_client->getTextureSource();
+ 
+ 	if (g_gamecallback->disconnect_requested) {
