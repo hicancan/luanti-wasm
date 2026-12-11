@@ -1213,7 +1213,7 @@ function initFs() {
         w.postMessage({ buffer: HEAPU8.buffer, addr: addr });
         mtLauncher.volumeWorker = w;
     }
-    emloop_init_fs(mode);
+    emloop_init_fs(mode === 2 && mtLauncher.publishedWorld ? 3 : mode);
 }
 
 // Fails the volume's device worker from the page: writes `message` into the
@@ -1559,6 +1559,8 @@ function luanti_world_frame() {
         btn.addEventListener('click', () => { mtCanvas.focus({preventScroll:true}); sendEscapeKey(); });
         document.body.appendChild(btn);
     }
+    if (mtLauncher?.publishedWorld) mtLauncher.publishedAccepted = true;
+    mtLauncher?.clearPublishedReset?.();
     mtLauncher?.onworldframe?.();
 }
 
@@ -4292,7 +4294,32 @@ class LuantiLauncher {
 
     // Takes over the page: the body is replaced with the full-window terminal,
     // with the canvas under it, and the wasm module starts loading.
-    constructor({embedded = false} = {}) {
+    static publishedWorldVersion = 1;
+
+    constructor({embedded = false, publishedWorld = null} = {}) {
+        if (publishedWorld) {
+            const {directory, sha256} = publishedWorld;
+            const sha = s => typeof s === 'string' && /^[a-f0-9]{64}$/.test(s);
+            if (!embedded || directory !== 'njupt' || !sha(sha256))
+                throw new Error('Invalid published world');
+            const key = 'luanti.published-reset.v1:' + directory;
+            const stored = JSON.parse(sessionStorage.getItem(key) ?? 'null');
+            const id = s => typeof s === 'string' && /^[a-f0-9]{32}$/.test(s);
+            const confirmed = stored?.sha === sha256 && id(stored.token) && (stored.before === '-' || id(stored.before));
+            const nonce = () => crypto.randomUUID().replaceAll('-', '');
+            this.publishedWorld = {directory, sha256,
+                resetToken: confirmed ? stored.token : '-', before: confirmed ? stored.before : '-'};
+            window.studevResetSupported = () => typeof this.publishedGeneration === 'string' && this.publishedAccepted && exitAvailable();
+            window.studevRequestConfirmedReset = () => {
+                if (!window.studevResetSupported() || restartAfterExit) return false;
+                sessionStorage.setItem(key, JSON.stringify({sha: sha256, before: this.publishedGeneration, token: nonce()}));
+                restartLuanti(); return true;
+            };
+            this.clearPublishedReset = () => {
+                if (confirmed && JSON.parse(sessionStorage.getItem(key) ?? 'null')?.token === stored.token)
+                    sessionStorage.removeItem(key);
+            };
+        }
         if (mtLauncher !== null) {
             throw new Error("There can be only one launcher");
         }
@@ -4572,13 +4599,17 @@ class LuantiLauncher {
             // Takes ownership of `data`. Unpacking happens on the worker that
             // runs main(), and reports back through emloop_pack_installed().
             // The URL is the immutable publisher revision, not the player's save key.
-            const revPtr = stringToNewUTF8(packUrl.href);
+            const cfg = name === 'world' && this.publishedWorld;
+            const revision = cfg ? [packUrl.href, 'published-world/1', cfg.directory, cfg.sha256,
+                cfg.resetToken, cfg.before].join('\n') : packUrl.href;
+            const revPtr = stringToNewUTF8(revision);
             emloop_install_pack(namePtr, revPtr, data, received);
             _free(revPtr);
             _free(namePtr);
         };
         mtScheduler.addCondition(fetchedCond, null);
-        mtScheduler.addCondition(installedCond, installPack, ["fsReady", fetchedCond]);
+        mtScheduler.addCondition(installedCond, installPack, ["fsReady", fetchedCond,
+            ...(this.publishedWorld && !['world','base','certs'].includes(name) ? ['installed:world'] : [])]);
         mtScheduler.addDep("main_called", installedCond);
 
         let resp;
@@ -4637,6 +4668,9 @@ class LuantiLauncher {
         if (this.isLaunched()) {
             throw new Error("launch called twice");
         }
+        if (this.publishedWorld && (!args.go || args.server || this.storageMode !== 'volume' ||
+            args.world !== '/luanti/worlds/' + this.publishedWorld.directory || !this.addedPacks.has('world')))
+            throw new Error('Published world is not registered for this launch');
         this.args = args;
         // A server has no game window, so the terminal stays up for the
         // whole run, and the canvas is never shown.

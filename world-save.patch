@@ -1,0 +1,302 @@
+diff --git a/src/client/game.cpp b/src/client/game.cpp
+index 994efb5cd..e43848ed9 100644
+--- a/src/client/game.cpp
++++ b/src/client/game.cpp
+@@ -5,6 +5,7 @@
+ #include "game_internal.h"
+ #ifdef __EMSCRIPTEN__
+ #include "web_world_frame.h"
++#include "../volume_backend.h"
+ #include <emscripten.h>
+ #endif
+ 
+@@ -3735,7 +3736,7 @@ void Game::drawScene(ProfilerGraph *graph, RunStats *stats)
+ 
+ 	this->driver->endScene();
+ #ifdef __EMSCRIPTEN__
+-	if (!web_world_frame::notified && web_world_frame::drew_map) {
++	if (!web_world_frame::notified && web_world_frame::drew_map && volume_accept_world()) {
+ 		web_world_frame::notified = true;
+ 		MAIN_THREAD_ASYNC_EM_ASM({
+ 			if (typeof luanti_world_frame === "function")
+diff --git a/src/mainloop.cpp b/src/mainloop.cpp
+index df3a15206..3ae2a1f53 100644
+--- a/src/mainloop.cpp
++++ b/src/mainloop.cpp
+@@ -1,5 +1,8 @@
+ #include "mainloop.h"
+ #include "volume_backend.h"
++#include "web_published_world.h"
++#include "filesys.h"
++#include "util/hashing.h"
+ #include "porting.h" // signal_handler_killstatus
+ #include <emscripten.h>
+ #include <emscripten/html5.h>
+@@ -307,8 +310,8 @@ static void do_init_fs(int mode) {
+                 error = "could not mount OPFS at " LUANTI_ROOT;
+         }
+         kind = "OPFS, one file per file (persistent)";
+-    } else if (mode == 2) {
+-        volume_mount(LUANTI_ROOT, error);
++    } else if (mode == 2 || mode == 3) {
++        if (volume_mount(LUANTI_ROOT, error) && mode == 3) volume_guard_world();
+         kind = "a volume in OPFS (persistent)";
+     } else {
+         error = "unknown storage mode " + std::to_string(mode);
+@@ -365,7 +368,7 @@ static void notifyPackProgress(const std::string &name, double fraction) {
+ }
+ 
+ // Adapted from https://github.com/libarchive/libarchive/wiki/Examples#a-complete-extractor
+-static bool extract_archive(struct archive *a, const std::string &name, size_t total)
++static bool extract_archive(struct archive *a, const std::string &name, size_t total, bool strict = false)
+ {
+     struct archive *ext = archive_write_disk_new();
+     archive_write_disk_set_options(ext, ARCHIVE_EXTRACT_PERM);
+@@ -388,18 +391,19 @@ static bool extract_archive(struct archive *a, const std::string &name, size_t t
+             break;
+         if (r < ARCHIVE_OK)
+             std::cout << "emloop_install_pack: read next header: " << archive_error_string(a) << std::endl;
+-        if (r < ARCHIVE_WARN) {
++        if (r < (strict ? ARCHIVE_OK : ARCHIVE_WARN)) {
+             std::cout << "emloop_install_pack: Error while expanding pack" << std::endl;
+             return false;
+         }
+         r = archive_write_header(ext, entry);
++        if (strict && r < ARCHIVE_OK) return false;
+         if (r < ARCHIVE_OK)
+             std::cout << "emloop_install_pack: write header: " << archive_error_string(a) << std::endl;
+         else if (archive_entry_size(entry) > 0) {
+             r = copy_data(a, ext);
+             if (r < ARCHIVE_OK)
+                 std::cout << "emloop_install_pack: copy_data failed" << std::endl;
+-            if (r < ARCHIVE_WARN) {
++            if (r < (strict ? ARCHIVE_OK : ARCHIVE_WARN)) {
+                 std::cout << "emloop_install_pack: copy_data fatal error" << std::endl;
+                 return false;
+             }
+@@ -407,7 +411,7 @@ static bool extract_archive(struct archive *a, const std::string &name, size_t t
+         r = archive_write_finish_entry(ext);
+         if (r < ARCHIVE_OK)
+             std::cout << "emloop_install_pack: archive_write_finish_entry: " << archive_error_string(ext) << std::endl;
+-        if (r < ARCHIVE_WARN) {
++        if (r < (strict ? ARCHIVE_OK : ARCHIVE_WARN)) {
+             std::cout << "emloop_install_pack: archive_write_finish_entry fatal error" << std::endl;
+             return false;
+         }
+@@ -417,7 +421,7 @@ static bool extract_archive(struct archive *a, const std::string &name, size_t t
+     return true;
+ }
+ 
+-static bool unpack(const std::string &name, void *data, size_t size) {
++static bool unpack(const std::string &name, void *data, size_t size, bool strict = false) {
+     struct archive *a = archive_read_new();
+     bool ok = false;
+     if (archive_read_support_filter_zstd(a) != ARCHIVE_OK) {
+@@ -426,7 +430,7 @@ static bool unpack(const std::string &name, void *data, size_t size) {
+         std::cout << "emloop_install_pack failed: tar not supported" << std::endl;
+     } else if (archive_read_open_memory(a, data, size) != ARCHIVE_OK) {
+         std::cout << "emloop_install_pack failed: invalid archive" << std::endl;
+-    } else if (extract_archive(a, name, size)) {
++    } else if (extract_archive(a, name, size, strict)) {
+         std::cout << "emloop_install_pack: Installed " << name << " successfully" << std::endl;
+         ok = true;
+     }
+@@ -441,17 +445,80 @@ static void notifyPackInstalled(const std::string &name, bool ok) {
+     }, name.c_str(), int(ok));
+ }
+ 
++static bool reinstallWorldContent = false;
++
++// Only these explicitly opted-in, singleplayer launches replace a published
++// world. Other saved worlds, global settings and browser storage are untouched.
++// The volume commits the entire change only on the first rendered terrain.
++static bool installPublished(const std::string &version, void *data, size_t size)
++{
++    using namespace published_world;
++    const std::string world = "/luanti/worlds/njupt";
++    const std::string receipt = world + "/.published-world-v1";
++    Plan plan;
++    if (!plan.parse(version)) return false;
++    auto regular = [](const std::string &path, bool &exists) {
++        struct stat st;
++        exists = lstat(path.c_str(), &st) == 0;
++        return exists ? bool(S_ISREG(st.st_mode)) : errno == ENOENT;
++    };
++
++    std::string content, prior, generation = "-";
++    bool hasReceipt;
++    if (!regular(receipt, hasReceipt)) return false;
++    if (hasReceipt) {
++        if (!read(receipt, content)) return false;
++        std::istringstream in(content);
++        std::string extra;
++        if (!std::getline(in, prior) || !hex(prior, 64) || !std::getline(in, generation) ||
++                (generation != "-" && !hex(generation, 32)) || std::getline(in, extra))
++            return false;
++    }
++    const bool reset = prior == plan.sha && plan.reset != "-" && plan.reset != generation &&
++            plan.before == generation;
++    if (prior != plan.sha || reset) {
++        const auto bytes = hashing::sha256(std::string_view(static_cast<const char *>(data), size));
++        static const char digits[] = "0123456789abcdef";
++        std::string digest;
++        for (unsigned char c : bytes) { digest += digits[c >> 4]; digest += digits[c & 15]; }
++        if (digest != plan.sha) return false;
++
++        // world.mt is the target world's settings. Preserve its data, not an
++        // old player DB, so the locked pack selects a fresh authored spawn.
++        const std::string mt = world + "/world.mt";
++        bool hasSettings;
++        std::string settings;
++        if (!regular(mt, hasSettings) || (hasSettings && !read(mt, settings))) return false;
++        if (!fs::RecursiveDelete(world) || !unpack("world", data, size, true)) return false;
++        if (hasSettings && !write(mt, settings)) return false;
++        reinstallWorldContent = true;
++        generation = reset ? plan.reset : "-";
++        if (!write("/luanti/.pack-world", plan.url + "\n") ||
++                !write(receipt, plan.sha + "\n" + generation + "\n")) return false;
++        std::cout << "published world: staged rebuild; awaiting terrain" << std::endl;
++    } else {
++        std::cout << "published world: unchanged" << std::endl;
++    }
++    MAIN_THREAD_EM_ASM({ mtLauncher.publishedGeneration = UTF8ToString($0); }, generation.c_str());
++    return true;
++}
++
+ void emloop_install_pack(const char *name, const char *revision, void *data, size_t size) {
+     std::string packName(name ? name : "");
+     std::string version(revision ? revision : "");
+     post([packName, version, data, size]() {
++        if (version.find('\n') != std::string::npos) {
++            const bool ok = packName == "world" && installPublished(version, data, size);
++            free(data); notifyPackInstalled(packName, ok); return;
++        }
+         // certs live outside the mounted /luanti volume and always need installation.
+         std::string marker = "/luanti/.pack-" + packName;
+         std::string previous;
+         std::ifstream existing(marker);
+         std::getline(existing, previous);
+         existing.close();
+-        const bool cached = packName != "certs" && !version.empty() && previous == version;
++        const bool force = reinstallWorldContent && packName != "base";
++        const bool cached = !force && packName != "certs" && !version.empty() && previous == version;
+         const bool ok = cached || unpack(packName, data, size);
+         if (ok && !cached && packName != "certs")
+             std::ofstream(marker, std::ios::trunc) << version << "\n";
+diff --git a/src/volume_backend.cpp b/src/volume_backend.cpp
+index f6ee16402..b7322a364 100644
+--- a/src/volume_backend.cpp
++++ b/src/volume_backend.cpp
+@@ -364,6 +364,10 @@ class VolLock {
+ };
+ // Takes g_mu for the rest of the scope, or returns `ret` if the volume is dead.
+ #define VOL_LOCK(ret) VolLock volLock_; if (!volLock_.ok) return ret
++// While a published world is opening, every virtual-file change belongs to
++// one transaction until the game actually draws terrain. Page hide, the timer
++// and incremental vacuum must not publish a partial installation.
++std::atomic<bool> g_worldHandoff{false};
+ bool g_inTxn = false;
+ std::chrono::steady_clock::time_point g_txnStart;
+ std::atomic<uint64_t> g_commits{0}, g_commitUs{0}, g_shrunkPages{0};
+@@ -452,7 +456,7 @@ void beginWrite()
+ 
+ void commitLocked()
+ {
+-	if (!g_inTxn)
++	if (!g_inTxn || g_worldHandoff)
+ 		return;
+ 	auto t0 = std::chrono::steady_clock::now();
+ 	int rc = sqlite3_exec(g_db, "COMMIT", nullptr, nullptr, nullptr);
+@@ -533,7 +537,7 @@ std::map<int64_t, std::weak_ptr<VolFile>> g_files;
+ void maybeShrink()
+ {
+ 	VOL_LOCK();
+-	if (g_inTxn)
++	if (g_inTxn || g_worldHandoff)
+ 		return; // only between transactions, so that commits stay small
+ 	int64_t pages = queryInt("PRAGMA page_count");
+ 	int64_t freePages = queryInt("PRAGMA freelist_count");
+@@ -986,6 +990,19 @@ EMSCRIPTEN_KEEPALIVE void volume_print_stats()
+ 
+ } // extern "C"
+ 
++void volume_guard_world() {
++    VOL_LOCK();
++    g_worldHandoff = true;
++}
++bool volume_accept_world()
++{
++    if (!g_mounted || !g_worldHandoff) return true;
++    VOL_LOCK(false);
++    g_worldHandoff = false;
++    commitLocked();
++    return !g_dead;
++}
++
+ double volume_file_bytes()
+ {
+ 	if (!g_mounted || g_dead)
+diff --git a/src/volume_backend.h b/src/volume_backend.h
+index 2ab158aa8..39efffbe1 100644
+--- a/src/volume_backend.h
++++ b/src/volume_backend.h
+@@ -22,5 +22,7 @@ bool volume_mount(const char *path, std::string &error);
+ // or -1 if no volume is mounted or the device worker could not say. Waits on
+ // the device worker, so it must not be called from the page's thread.
+ double volume_file_bytes();
++void volume_guard_world();
++bool volume_accept_world();
+ 
+ #endif
+diff --git a/src/web_published_world.h b/src/web_published_world.h
+new file mode 100644
+index 000000000..381455784
+--- /dev/null
++++ b/src/web_published_world.h
+@@ -0,0 +1,46 @@
++// SPDX-License-Identifier: LGPL-2.1-or-later
++#pragma once
++
++#include <fstream>
++#include <sstream>
++#include <string>
++
++namespace published_world {
++inline bool hex(const std::string &s, size_t length)
++{
++    return s.size() == length && s.find_first_not_of("0123456789abcdef") == s.npos;
++}
++struct Plan {
++    std::string url, sha, reset, before;
++
++    bool parse(const std::string &message)
++    {
++        std::istringstream in(message);
++        std::string format, world, extra;
++        if (!std::getline(in, url) || !std::getline(in, format) || format != "published-world/1" ||
++                !std::getline(in, world) || world != "njupt" || !std::getline(in, sha) || !hex(sha, 64) ||
++                !std::getline(in, reset) || (reset != "-" && !hex(reset, 32)) ||
++                !std::getline(in, before) || (before != "-" && !hex(before, 32)) || std::getline(in, extra))
++            return false;
++        const std::string tail = "/" + sha + "/world.pack";
++        return url.size() >= tail.size() && url.compare(url.size() - tail.size(), tail.size(), tail) == 0;
++    }
++};
++inline bool read(const std::string &path, std::string &value)
++{
++    std::ifstream in(path, std::ios::binary);
++    if (!in) return false;
++    char buf[65537];
++    in.read(buf, sizeof(buf));
++    if (!in.eof() || in.bad()) return false;
++    value.assign(buf, in.gcount());
++    return true;
++}
++inline bool write(const std::string &path, const std::string &value)
++{
++    std::ofstream out(path, std::ios::binary | std::ios::trunc);
++    out << value;
++    out.close();
++    return !out.fail();
++}
++}
