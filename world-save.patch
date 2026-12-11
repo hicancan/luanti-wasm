@@ -20,7 +20,7 @@ index 994efb5cd..e43848ed9 100644
  		MAIN_THREAD_ASYNC_EM_ASM({
  			if (typeof luanti_world_frame === "function")
 diff --git a/src/mainloop.cpp b/src/mainloop.cpp
-index df3a15206..3ae2a1f53 100644
+index df3a15206..939892aac 100644
 --- a/src/mainloop.cpp
 +++ b/src/mainloop.cpp
 @@ -1,5 +1,8 @@
@@ -101,7 +101,7 @@ index df3a15206..3ae2a1f53 100644
          std::cout << "emloop_install_pack: Installed " << name << " successfully" << std::endl;
          ok = true;
      }
-@@ -441,17 +445,80 @@ static void notifyPackInstalled(const std::string &name, bool ok) {
+@@ -441,17 +445,76 @@ static void notifyPackInstalled(const std::string &name, bool ok) {
      }, name.c_str(), int(ok));
  }
  
@@ -143,14 +143,10 @@ index df3a15206..3ae2a1f53 100644
 +        for (unsigned char c : bytes) { digest += digits[c >> 4]; digest += digits[c & 15]; }
 +        if (digest != plan.sha) return false;
 +
-+        // world.mt is the target world's settings. Preserve its data, not an
-+        // old player DB, so the locked pack selects a fresh authored spawn.
-+        const std::string mt = world + "/world.mt";
-+        bool hasSettings;
-+        std::string settings;
-+        if (!regular(mt, hasSettings) || (hasSettings && !read(mt, settings))) return false;
++        // User preferences (including the pause volume) live in the global
++        // /luanti/minetest.conf, outside this directory. The new pack owns
++        // world.mt, including its game, backend and creative/damage defaults.
 +        if (!fs::RecursiveDelete(world) || !unpack("world", data, size, true)) return false;
-+        if (hasSettings && !write(mt, settings)) return false;
 +        reinstallWorldContent = true;
 +        generation = reset ? plan.reset : "-";
 +        if (!write("/luanti/.pack-world", plan.url + "\n") ||

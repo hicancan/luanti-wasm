@@ -4724,6 +4724,10 @@ class LuantiLauncher {
     // order, so the settings are merged into minetest.conf after the packs
     // have been unpacked.
     prepareMain() {
+        if (this.publishedWorld?.resetToken !== '-' && this.publishedWorld?.resetToken &&
+                this.publishedGeneration === this.publishedWorld.resetToken) {
+            this.confOverrides.set('studev_arrival', '');
+        }
         if (this.storageActive) {
             // Without this the saved worlds are only kept on a best-effort
             // basis and the browser may evict them. Some browsers may show a
