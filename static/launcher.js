@@ -1538,6 +1538,12 @@ function irrlicht_first_frame() {
     mtLauncher?.onfirstframe?.();
 }
 
+// The first submitted gameplay frame with nonempty solid map geometry.
+// Unlike onfirstframe, this cannot be a loading screen.
+function luanti_world_frame() {
+    mtLauncher?.onworldframe?.();
+}
+
 // A note under the gear, for a player who has never been told it is there.
 // Shown when the game first appears, until it is acknowledged: by its button,
 // or by opening the menu it points to. After that, never again in this
@@ -4275,6 +4281,7 @@ class LuantiLauncher {
         mtLauncher = this;
         this.embedded = embedded;
         this.onfirstframe = null;
+        this.onworldframe = null;
         this.onterminaldata = null;
         this.args = null;
         this.onprogress = null; // function(name, percent done)

@@ -1,0 +1,82 @@
+diff --git a/src/client/clientmap.cpp b/src/client/clientmap.cpp
+index 4f84d7a63..872a1fec3 100644
+--- a/src/client/clientmap.cpp
++++ b/src/client/clientmap.cpp
+@@ -3,6 +3,9 @@
+ // Copyright (C) 2010-2013 celeron55, Perttu Ahola <celeron55@gmail.com>
+ 
+ #include "clientmap.h"
++#ifdef __EMSCRIPTEN__
++#include "web_world_frame.h"
++#endif
+ #include "client.h"
+ #include "client/mesh.h"
+ #include "mapblock_mesh.h"
+@@ -1183,6 +1186,10 @@ void ClientMap::renderMap(video::IVideoDriver* driver, s32 pass)
+ 	}
+ 
+ 	g_profiler->avg(prefix + "draw meshes [ms]", tt_draw.stop(true));
++#ifdef __EMSCRIPTEN__
++	if (pass == scene::ESNRP_SOLID && vertex_count > 0)
++		web_world_frame::drew_map = true;
++#endif
+ 
+ 	if (pass == scene::ESNRP_SOLID) {
+ 		g_profiler->avg("renderMap(): animated meshes [#]", mesh_animate_count);
+diff --git a/src/client/game.cpp b/src/client/game.cpp
+index f9015562c..994efb5cd 100644
+--- a/src/client/game.cpp
++++ b/src/client/game.cpp
+@@ -3,6 +3,10 @@
+ // Copyright (C) 2010-2013 celeron55, Perttu Ahola <celeron55@gmail.com>
+ 
+ #include "game_internal.h"
++#ifdef __EMSCRIPTEN__
++#include "web_world_frame.h"
++#include <emscripten.h>
++#endif
+ 
+ #include <cmath>
+ #include <csignal>
+@@ -3687,6 +3691,9 @@ void Game::drawScene(ProfilerGraph *graph, RunStats *stats)
+ 	*/
+ 	TimeTaker tt_draw("Draw scene", nullptr, PRECISION_MICRO);
+ 	this->driver->beginScene(true, true, sky_color);
++#ifdef __EMSCRIPTEN__
++	web_world_frame::drew_map = false;
++#endif
+ 
+ 	const LocalPlayer *player = this->client->getEnv().getLocalPlayer();
+ 	bool draw_wield_tool = (this->m_game_ui->m_flags.show_hud &&
+@@ -3727,6 +3734,15 @@ void Game::drawScene(ProfilerGraph *graph, RunStats *stats)
+ 	this->client->takeScreenshotIfRequested();
+ 
+ 	this->driver->endScene();
++#ifdef __EMSCRIPTEN__
++	if (!web_world_frame::notified && web_world_frame::drew_map) {
++		web_world_frame::notified = true;
++		MAIN_THREAD_ASYNC_EM_ASM({
++			if (typeof luanti_world_frame === "function")
++				luanti_world_frame();
++		});
++	}
++#endif
+ 
+ 	stats->drawtime = tt_draw.stop(true);
+ 	g_profiler->graphAdd("Draw scene [us]", stats->drawtime);
+diff --git a/src/client/web_world_frame.h b/src/client/web_world_frame.h
+new file mode 100644
+index 000000000..5792044be
+--- /dev/null
++++ b/src/client/web_world_frame.h
+@@ -0,0 +1,10 @@
++// Luanti
++// SPDX-License-Identifier: LGPL-2.1-or-later
++#pragma once
++
++// Rendering happens on the game thread. Only map meshes drawn in a real game
++// scene count; boot screens, sky, UI and startup callbacks do not.
++namespace web_world_frame {
++inline thread_local bool drew_map = false;
++inline thread_local bool notified = false;
++}

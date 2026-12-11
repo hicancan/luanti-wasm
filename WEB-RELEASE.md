@@ -46,6 +46,7 @@ is loaded by the embedded launcher. The native touchscreen controls remain avail
     launcher.overrideConf('touch_controls', 'auto');
     launcher.onprogress = (stage, fraction) => { /* host progress */ };
     launcher.onfirstframe = () => { /* native SDL's first SwapWindow; not map readiness */ };
+    launcher.onworldframe = () => { /* first gameplay swap that submitted solid world vertices */ };
     launcher.onterminaldata = text => { /* optional: chunks, not complete lines */ };
     launcher.onerror = message => { /* stop loading; no empty recovery world */ };
     launcher.onexit = code => { /* show host exit status */ };

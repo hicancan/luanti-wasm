@@ -2,6 +2,9 @@
 set -eu
 base=$(cd "$(dirname "$0")" && pwd)
 cd "$base/sources/luanti"
-if git apply --reverse --check "$base/world-pack.patch" 2>/dev/null; then exit 0; fi
-git apply --check "$base/world-pack.patch"
-git apply "$base/world-pack.patch"
+for patch in world-pack.patch world-frame.patch; do
+    if ! git apply --reverse --check "$base/$patch" 2>/dev/null; then
+        git apply --check "$base/$patch"
+        git apply "$base/$patch"
+    fi
+done
