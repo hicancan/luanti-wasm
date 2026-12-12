@@ -4,6 +4,10 @@ base=$(cd "$(dirname "$0")" && pwd)
 cd "$base/sources/luanti"
 # A fully applied save patch changes context shared with earlier overlays.
 # Still independently verify the pause overlay on every invocation.
+# The touch overlay shares no file with the others.
+if ! git apply --reverse --check "$base/world-touch.patch" 2>/dev/null; then
+    git apply "$base/world-touch.patch"
+fi
 if git apply --reverse --check "$base/world-save.patch" 2>/dev/null; then
     git apply --reverse --check "$base/world-pause.patch"
     exit 0

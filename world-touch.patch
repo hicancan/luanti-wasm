@@ -1,0 +1,19 @@
+diff --git a/src/gui/touchcontrols.cpp b/src/gui/touchcontrols.cpp
+index 363da650b..02b4ff6c6 100644
+--- a/src/gui/touchcontrols.cpp
++++ b/src/gui/touchcontrols.cpp
+@@ -522,6 +522,14 @@ void TouchControls::translateEvent(const SEvent &event)
+ 
+ 				m_joystick_btn_center->setRelativePosition(
+ 						touch_pos - half_button_size);
++
++				// A fixed joystick has a known centre, so the touch itself gives
++				// the direction: move now, not only once the finger slides.
++				if (m_fixed_joystick) {
++					SEvent moved = event;
++					moved.TouchInput.Event = ETIE_MOVED;
++					translateEvent(moved);
++				}
+ 			}
+ 		} else {
+ 			// If we don't already have a moving point, make this the moving one.
