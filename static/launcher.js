@@ -28,12 +28,19 @@ const nativeText = new TextDecoder();
 const rtCSS = `
 #campus_pause_touch {
   display:none; position:fixed; z-index:10;
-  top:calc(56px + env(safe-area-inset-top, 0px)); right:calc(68px + env(safe-area-inset-right, 0px));
+  /* Keep a separate top lane from Luanti's right-hand touch column.
+     The page's mode, credits and native Map controls own the upper left. */
+  top:calc(8px + env(safe-area-inset-top, 0px));
+  right:calc(max(132px, 10vw) + env(safe-area-inset-right, 0px));
   width:44px; height:44px; padding:0; border:1px solid #ffffff80; border-radius:50%;
   color:white; background:#1c252cbd; touch-action:manipulation; cursor:pointer;
 }
 #campus_pause_touch:focus-visible { outline:2px solid white; outline-offset:1px; }
 @media (pointer:coarse) { #campus_pause_touch {display:grid; place-content:center;} }
+@media (orientation:portrait) and (max-width:480px) {
+  /* Below the nearby-place label; horizontally clear of the host toolbar. */
+  #campus_pause_touch { top:calc(72px + env(safe-area-inset-top, 0px)); right:calc(92px + env(safe-area-inset-right, 0px)); }
+}
 #campus_pause_touch::after { content:'';display:block;width:9px;height:16px;
   border-inline:3px solid currentColor;box-sizing:content-box; }
 body.luanti-embedded :is(#header, #settings_panel, #console_dock, #terminal_container,
